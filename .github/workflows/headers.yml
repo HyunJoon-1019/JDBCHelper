@@ -1,0 +1,63 @@
+name: Headers
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  c-abi:
+    name: Public C ABI (C11 / C++17)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Public API headers must be callable from plain C
+        run: |
+          set -u
+          fail=0; total=0
+          for h in $(find include/api -name '*.h' | sort); do
+            printf '#include "%s"\n#include "%s"\nint main(void){return 0;}\n' "$h" "$h" > tu.c
+            cp tu.c tu.cpp
+            for spec in "gcc -std=c11 tu.c" "g++ -std=c++17 tu.cpp"; do
+              total=$((total+1))
+              if $spec -I. -Iinclude -Wall -Wextra -fsyntax-only 2> err.log; then
+                echo "  ok    [${spec%% *}] $h"
+              else
+                echo "  FAIL  [${spec%% *}] $h"; sed 's/^/          /' err.log; fail=1
+              fi
+            done
+          done
+          rm -f tu.c tu.cpp err.log
+          echo "---"; echo "검사한 조합: $total"
+          exit $fail
+
+  internal-headers:
+    name: Internal headers (C++17 + JNI)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: '21'
+
+      - name: Every header compiles standalone as C++17
+        run: |
+          set -u
+          fail=0; total=0
+          JNI="-I$JAVA_HOME/include -I$JAVA_HOME/include/linux"
+          for h in $(find include -name '*.h' | sort); do
+            printf '#include "%s"\n#include "%s"\nint main(void){return 0;}\n' "$h" "$h" > tu.cpp
+            total=$((total+1))
+            if g++ -std=c++17 tu.cpp -I. -Iinclude $JNI -Wall -Wextra -fsyntax-only 2> err.log; then
+              echo "  ok    $h"
+            else
+              echo "  FAIL  $h"; sed 's/^/          /' err.log; fail=1
+            fi
+          done
+          rm -f tu.cpp err.log
+          echo "---"; echo "검사한 헤더: $total"
+          exit $fail
